@@ -46,12 +46,13 @@ type golangciReport struct {
 	} `json:"Report"`
 }
 
+//nolint:nonamedreturns // the deferred removal joins its error into the result
 func runGolangci(
 	ctx context.Context,
 	binary, root, module, goos, linter string,
 	lines, statements int,
 	cfg codeshape.Config,
-) (golangciReport, error) {
+) (report golangciReport, err error) {
 	configuration := fmt.Sprintf(
 		"version: '2'\nlinters:\n  default: none\n  enable:\n    - %s\n"+
 			"  settings:\n    gocognit:\n      min-complexity: %d\n    funlen:\n"+
@@ -62,20 +63,28 @@ func runGolangci(
 		lines,
 		statements,
 	)
-	temporary, err := os.CreateTemp("", "code-shape-golangci-*.yml")
+	// golangci-lint holds a host-wide run lock at os.TempDir()/golangci-lint.lock.
+	// Each invocation gets a private temp directory, so concurrent runs do not contend.
+	temporaryDir, err := os.MkdirTemp("", "code-shape-golangci-*")
+	if err != nil {
+		return golangciReport{}, fmt.Errorf("create golangci-lint temporary directory: %w", err)
+	}
+	defer func() {
+		removeErr := os.RemoveAll(temporaryDir)
+		if removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove golangci-lint temporary directory: %w", removeErr))
+		}
+	}()
+	temporary, err := os.CreateTemp(temporaryDir, "config-*.yml")
 	if err != nil {
 		return golangciReport{}, fmt.Errorf("create golangci-lint config: %w", err)
 	}
-	report, runErr := runGolangciWithConfig(ctx, binary, root, module, goos, linter, configuration, temporary)
-	removeErr := os.Remove(temporary.Name())
-	if removeErr != nil {
-		removeErr = fmt.Errorf("remove golangci-lint config: %w", removeErr)
-	}
-	return report, errors.Join(runErr, removeErr)
+	return runGolangciWithConfig(ctx, binary, root, module, goos, linter, configuration, temporary, temporaryDir)
 }
 
 func runGolangciWithConfig(
-	ctx context.Context, binary, root, module, goos, linter, configuration string, temporary *os.File,
+	ctx context.Context, binary, root, module, goos, linter, configuration string,
+	temporary *os.File, temporaryDir string,
 ) (golangciReport, error) {
 	var err error
 	_, err = temporary.WriteString(configuration)
@@ -99,7 +108,8 @@ func runGolangciWithConfig(
 	if err != nil {
 		return golangciReport{}, err
 	}
-	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOLANGCI_LINT_CACHE="+cache)
+	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "TMPDIR="+temporaryDir,
+		"TMP="+temporaryDir, "TEMP="+temporaryDir, "GOLANGCI_LINT_CACHE="+cache)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
