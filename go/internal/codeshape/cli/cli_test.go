@@ -49,7 +49,12 @@ func TestMainBaseModes(t *testing.T) {
 			commitFiles(t, root)
 			writeConfigFiles(t, root, validConfig, tc.head)
 			var stdout, stderr strings.Builder
-			code := Main(t.Context(), []string{root}, func(string) string { return tc.ref }, &stdout, &stderr)
+			code := Main(t.Context(), []string{root}, func(key string) string {
+				if key == "GATE_BASE" {
+					return tc.ref
+				}
+				return ""
+			}, &stdout, &stderr)
 			if code != tc.want {
 				t.Fatalf("code=%d stdout=%q stderr=%q want=%d", code, stdout.String(), stderr.String(), tc.want)
 			}
@@ -128,7 +133,7 @@ func TestWriteUpdatedRejectsEscapingAllowlist(t *testing.T) {
 	snapshot := codeshape.Snapshot{Files: map[string]int{}, Dirs: map[string]int{}, Functions: nil}
 	var stdout, stderr strings.Builder
 	code := writeUpdated(root, testConfig(), allow, codeshape.EmptyAllowlist(), snapshot, false,
-		&stdout, &stderr, nil, nil, nil)
+		&stdout, &stderr, nil, nil, nil, "")
 	data, err := os.ReadFile(outside)
 	if code != 2 || err != nil || string(data) != "unchanged" {
 		t.Fatalf("code=%d outside=%q error=%v stderr=%q", code, data, err, stderr.String())
@@ -164,7 +169,12 @@ func TestMainPrintsBaseAndMeasuredFindings(t *testing.T) {
 		t.Fatalf("git add: %s %v", output, err)
 	}
 	var stdout, stderr strings.Builder
-	code := Main(t.Context(), []string{root}, func(string) string { return "HEAD" }, &stdout, &stderr)
+	code := Main(t.Context(), []string{root}, func(key string) string {
+		if key == "GATE_BASE" {
+			return "HEAD"
+		}
+		return ""
+	}, &stdout, &stderr)
 	if code != 1 || !strings.Contains(stdout.String(), "unlisted.go") ||
 		!strings.Contains(stdout.String(), "do not add") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())

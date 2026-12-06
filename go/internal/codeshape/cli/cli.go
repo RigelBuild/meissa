@@ -74,9 +74,13 @@ func Main(ctx context.Context, args []string, env func(string) string, stdout, s
 	}, base)
 	if writeMode {
 		return writeUpdated(root, config, allow, base, snapshot, seed, stdout, stderr,
-			preserved, suppressions, baseFindings)
+			preserved, suppressions, baseFindings, env("GATE_PR_BODY_FILE"))
 	}
-	findings := append(codeshape.Judge(config, allow, base, snapshot), suppressions...)
+	findings, ok := judgeAcknowledged(stderr, config, allow, base, snapshot, env("GATE_PR_BODY_FILE"))
+	if !ok {
+		return 2
+	}
+	findings = append(findings, suppressions...)
 	findings = append(findings, baseFindings...)
 	return printGateFindings(stdout, stderr, findings)
 }
@@ -153,13 +157,17 @@ func writeUpdated(
 	seed bool,
 	stdout, stderr io.Writer,
 	preserved codeshape.FunctionMeasurements, policy, baseFindings []codeshape.Finding,
+	bodyPath string,
 ) int {
 	updated, changed, err := rewriteAllowlist(config, allow, snapshot, seed)
 	if err != nil {
 		writeOutput(stderr, "code-shape-gate: %v\n", err)
 		return 2
 	}
-	findings := codeshape.Judge(config, updated, base, snapshot)
+	findings, ok := judgeAcknowledged(stderr, config, updated, base, snapshot, bodyPath)
+	if !ok {
+		return 2
+	}
 	ratchetFailures := len(findings) > 0 || len(baseFindings) > 0
 	findings = append(findings, policy...)
 	findings = append(findings, baseFindings...)
